@@ -562,6 +562,59 @@ describe('CalendarReminderWorld & sources', () => {
       },
     });
     expect(putUrl).toBe('https://cal.example.com/dav/ev1.ics?token=xyz');
+
+    // Read-only CalDAV privilege detection (like Feishu CalDAV)
+    const roCal = await syncCaldavAndSubscriptions({
+      urlsRaw: 'https://cal.example.com/',
+      username: 'u',
+      password: 'p',
+      windowStartMs: Date.parse('2026-11-20T00:00:00+08:00'),
+      windowEndMs: Date.parse('2026-11-21T00:00:00+08:00'),
+      defaultTimezone: 'Asia/Shanghai',
+      fetchImpl: async (_u, init) => {
+        if (init?.method === 'PROPFIND') {
+          const depth = (init.headers as Record<string, string>)?.Depth;
+          if (depth === '0') {
+            return new Response('<D:multistatus xmlns:D="DAV:" xmlns:C="urn:ietf:params:xml:ns:caldav"><D:response><D:propstat><D:prop><D:current-user-principal><D:href>/u/</D:href></D:current-user-principal><C:calendar-home-set><D:href>/u/</D:href></C:calendar-home-set></D:prop></D:propstat></D:response></D:multistatus>', { status: 207 });
+          }
+          return new Response('<D:multistatus xmlns:D="DAV:" xmlns:C="urn:ietf:params:xml:ns:caldav"><D:response><D:href>/u/cal1/</D:href><D:propstat><D:prop><D:resourcetype><D:collection/><C:calendar/></D:resourcetype><D:displayname>只读日历</D:displayname><D:current-user-privilege-set><D:privilege><D:read/></D:privilege></D:current-user-privilege-set></D:prop></D:propstat></D:response></D:multistatus>', { status: 207 });
+        }
+        if (init?.method === 'REPORT') {
+          return new Response('<D:multistatus xmlns:D="DAV:"/>', { status: 207 });
+        }
+        return new Response('', { status: 404 });
+      },
+    });
+    expect(roCal.calendars).toHaveLength(1);
+    expect(roCal.calendars[0]!.writable).toBe(false);
+
+    // 409 error message and fetch cause formatting
+    await expect(writeCaldavEvent({
+      calendarId: 'caldav:https://cal.example.com/u/cal1/',
+      username: 'u',
+      password: 'p',
+      event: {
+        uid: 'ro1',
+        title: 'RO',
+        startMs: Date.parse('2026-11-21T10:00:00+08:00'),
+        endMs: Date.parse('2026-11-21T10:00:00+08:00'),
+        timezone: 'Asia/Shanghai',
+      },
+      fetchImpl: async () => new Response('', { status: 409 }),
+    })).rejects.toThrow('只读');
+
+    const causeErr = await syncCaldavAndSubscriptions({
+      urlsRaw: 'https://cal.example.com/',
+      username: '',
+      password: '',
+      windowStartMs: Date.parse('2026-11-20T00:00:00+08:00'),
+      windowEndMs: Date.parse('2026-11-21T00:00:00+08:00'),
+      defaultTimezone: 'Asia/Shanghai',
+      fetchImpl: async () => {
+        throw new TypeError('fetch failed', { cause: new Error('connect ECONNREFUSED 127.0.0.1:7890') });
+      },
+    });
+    expect(causeErr.reports[0]?.error).toContain('ECONNREFUSED');
   });
 
   it('preserves file mode & symlinks, isolates duplicate UIDs across calendars, and serializes sync vs due pushes', async () => {

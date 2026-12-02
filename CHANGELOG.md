@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.1.2 (2026-12-02)
+
+- 支持在 CalDAV `PROPFIND` 发现阶段查询 `current-user-privilege-set`，自动识别只读 CalDAV 集合（如飞书 CalDAV）并在面板禁用写入复选框。
+- 优化 CalDAV `PUT` 403/405/409 错误提示与网络错误 `error.cause` 透出，便于排查代理或连接异常。
+
 ## 1.1.1 (2026-11-20)
 
 - 修复三端系统日历写入目标识别：读写共用稳定日历 ID（Linux `system:file:<path>` / `system:dir:<path>`、macOS `system:mac:<identifier>`、Windows `system:outlook:<entryId>`），目标不可解析时明确报错而不静默回退；并自动迁移 1.1.0 旧版系统日历 ID。

@@ -103,6 +103,23 @@ function extractHrefsInsideTag(xml: string, tagName: string): string[] {
 interface DiscoveredCaldavCollection {
   url: string;
   name: string;
+  writable: boolean;
+}
+
+function formatFetchError(error: unknown): string {
+  if (!(error instanceof Error)) return String(error);
+  const cause = (error as Error & { cause?: unknown }).cause;
+  if (cause instanceof Error && cause.message && !error.message.includes(cause.message)) {
+    return `${error.message} (${cause.message})`;
+  }
+  return error.message;
+}
+
+function parsePrivilegeWritable(respXml: string): boolean {
+  const privMatch = /<(?:[a-zA-Z0-9_-]+:)?current-user-privilege-set\b[^>]*>([\s\S]*?)<\/(?:[a-zA-Z0-9_-]+:)?current-user-privilege-set>/i.exec(respXml);
+  if (!privMatch) return true; // 未返回权限集时默认按可写处理，兼容不返回该属性的服务端
+  const inner = privMatch[1] ?? '';
+  return /<(?:[a-zA-Z0-9_-]+:)?(?:write|write-content|bind|all)\b/i.test(inner);
 }
 
 function extractCalendarCollections(xml: string, baseUrl: string): DiscoveredCaldavCollection[] {
@@ -117,11 +134,12 @@ function extractCalendarCollections(xml: string, baseUrl: string): DiscoveredCal
     if (!rawHref) continue;
     const nameMatch = /<(?:[a-zA-Z0-9_-]+:)?displayname\b[^>]*>([\s\S]*?)<\/(?:[a-zA-Z0-9_-]+:)?displayname>/i.exec(resp);
     const displayName = nameMatch ? unescapeXml(nameMatch[1] ?? '').trim() : '';
+    const writable = parsePrivilegeWritable(resp);
     try {
       const url = new URL(rawHref, baseUrl).toString();
       if (seen.has(url)) continue;
       seen.add(url);
-      collections.push({ url, name: displayName || 'CalDAV 日历' });
+      collections.push({ url, name: displayName || 'CalDAV 日历', writable });
     } catch {
       // Ignore malformed href.
     }
@@ -342,7 +360,7 @@ async function discoverFromEntry(
     '1',
     `<?xml version="1.0" encoding="utf-8" ?>
 <D:propfind xmlns:D="DAV:" xmlns:C="urn:ietf:params:xml:ns:caldav">
-  <D:prop><D:resourcetype/><D:displayname/></D:prop>
+  <D:prop><D:resourcetype/><D:displayname/><D:current-user-privilege-set/></D:prop>
 </D:propfind>`,
     authHeader,
     fetchFn,
@@ -449,7 +467,7 @@ export async function syncCaldavAndSubscriptions(opts: CaldavSyncOptions): Promi
           colCount += parsed.length;
           events.push(...parsed);
         }
-        calendars.push({ id: `caldav:${col.url}`, name: col.name, source: 'caldav', count: colCount, writable: true });
+        calendars.push({ id: `caldav:${col.url}`, name: col.name, source: 'caldav', count: colCount, writable: col.writable });
       }
       const dedup = new Map<string, CalendarEvent>();
       for (const ev of events) dedup.set(ev.key, ev);
@@ -516,7 +534,7 @@ export async function syncCaldavAndSubscriptions(opts: CaldavSyncOptions): Promi
       reports: [{
         source: url,
         count: 0,
-        error: error instanceof Error ? error.message : String(error),
+        error: formatFetchError(error),
       }],
     };
   }
@@ -551,6 +569,9 @@ export async function writeCaldavEvent(opts: {
     signal: AbortSignal.timeout(15_000),
   });
   if (!res.ok) {
+    if (res.status === 403 || res.status === 405 || res.status === 409) {
+      throw new Error(`CalDAV 写入失败: HTTP ${res.status}（服务端拒绝写入，该日历可能为只读，例如飞书 CalDAV 仅支持只读同步）`);
+    }
     throw new Error(`CalDAV 写入失败: HTTP ${res.status}`);
   }
 }
