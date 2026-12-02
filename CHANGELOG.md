@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.1.3 (2026-12-02)
+
+- 版本号顺延发布（包含 1.1.2 的只读 CalDAV 权限识别与网络错误详情透出修复）。
+
 ## 1.1.2 (2026-12-02)
 
 - 支持在 CalDAV `PROPFIND` 发现阶段查询 `current-user-privilege-set`，自动识别只读 CalDAV 集合（如飞书 CalDAV）并在面板禁用写入复选框。
